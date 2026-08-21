@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NumWorks Image Converter</title>
+    <style>
+        :root {
+            --bg-color: #121214;
+            --card-bg: #1e1e24;
+            --accent: #ffb703;
+            --text: #e0e0e6;
+            --border: #33333d;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text);
+            margin: 0;
+            padding: 2rem;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            max-width: 900px;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        h1 {
+            color: var(--accent);
+            margin: 0;
+            font-size: 1.8rem;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+        }
+
+        label {
+            display: flex;
+            flex-direction: column;
+            font-size: 0.9rem;
+            gap: 0.4rem;
+        }
+
+        input, select {
+            background: #2a2a32;
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 0.5rem;
+            border-radius: 6px;
+        }
+
+        .checkbox-label {
+            flex-direction: row;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            margin-top: auto;
+        }
+
+        .preview-area {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 1.5rem;
+            align-items: center;
+            justify-content: center;
+        }
+
+        canvas {
+            border: 2px solid var(--border);
+            border-radius: 4px;
+            image-rendering: pixelated;
+            background-color: #000;
+        }
+
+        textarea {
+            width: 100%;
+            height: 180px;
+            background: #141418;
+            border: 1px solid var(--border);
+            color: #a6e22e;
+            font-family: monospace;
+            padding: 0.8rem;
+            border-radius: 6px;
+            box-sizing: border-box;
+            resize: vertical;
+        }
+
+        .actions {
+            display: flex;
+            gap: 1rem;
+        }
+
+        button {
+            background: var(--accent);
+            color: #000;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            font-weight: bold;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        button:hover { opacity: 0.9; }
+        .stats { font-size: 0.85rem; color: #888; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>NumWorks Image Converter</h1>
+
+    <div class="card">
+        <label>
+            Select Image
+            <input type="file" id="imageInput" accept="image/*">
+        </label>
+
+        <div class="controls">
+            <label>
+                Resolution
+                <select id="resPreset">
+                    <option value="160x111" selected>Medium (160x111 - 2x Scale, Balanced)</option>
+                    <option value="320x222">High / Native (320x222 - 1x Scale, Large File)</option>
+                    <option value="106x74">Low (106x74 - 3x Scale, Fast)</option>
+                    <option value="80x55">Ultra Low (80x55 - 4x Scale, Tiny File)</option>
+                </select>
+            </label>
+
+            <label>
+                Max Colors
+                <input type="number" id="colorCount" value="16" min="2" max="64">
+            </label>
+
+            <label>
+                Background Color (when not stretched)
+                <input type="color" id="bgColor" value="#5a5a5a">
+            </label>
+
+            <label class="checkbox-label">
+                <input type="checkbox" id="stretched">
+                Stretch Image (Ignore Aspect Ratio)
+            </label>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="preview-area">
+            <div>
+                <div style="font-size: 0.8rem; margin-bottom: 4px;">NumWorks Preview (320x222 Canvas)</div>
+                <canvas id="previewCanvas" width="320" height="222"></canvas>
+            </div>
+        </div>
+        <div class="stats" id="statsText">Upload an image to generate a script.</div>
+    </div>
+
+    <div class="card">
+        <textarea id="outputScript" readonly placeholder="Your generated NumWorks script will appear here..."></textarea>
+        <div class="actions">
+            <button id="copyBtn">Copy Script</button>
+            <button id="downloadBtn">Download .txt</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const imageInput = document.getElementById('imageInput');
+const resPreset = document.getElementById('resPreset');
+const colorCountInput = document.getElementById('colorCount');
+const bgColorInput = document.getElementById('bgColor');
+const stretchedInput = document.getElementById('stretched');
+const previewCanvas = document.getElementById('previewCanvas');
+const ctx = previewCanvas.getContext('2d');
+const outputScript = document.getElementById('outputScript');
+const statsText = document.getElementById('statsText');
+
+let currentImage = null;
+
+imageInput.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const img = new Image();
+            img.onload = () => {
+                currentImage = img;
+                processImage();
+            };
+            img.src = event.target.result;
+        };
+        reader.readAsDataURL(e.target.files[0]);
+    }
+});
+
+[resPreset, colorCountInput, bgColorInput, stretchedInput].forEach(elem => {
+    elem.addEventListener('input', () => {
+        if (currentImage) processImage();
+    });
+});
+
+function hexToRgb(hex) {
+    const bigint = parseInt(hex.slice(1), 16);
+    return [(bigint >> 16) & 255, (bigint >> 8) & 255, bigint & 255];
+}
+
+function processImage() {
+    const [GRID_W, GRID_H] = resPreset.value.split('x').map(Number);
+    const scaleX = 320 / GRID_W;
+    const scaleY = 222 / GRID_H;
+
+    const stretched = stretchedInput.checked;
+    const colorCount = parseInt(colorCountInput.value) || 16;
+    const bgColor = hexToRgb(bgColorInput.value);
+
+    // Determine Base-88 character chunk length required for grid size
+    const maxVal = GRID_W * GRID_H * GRID_W * GRID_H * colorCount;
+    const numChars = maxVal <= Math.pow(88, 5) ? 5 : 6;
+
+    // Offscreen grid canvas
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = GRID_W;
+    offCanvas.height = GRID_H;
+    const offCtx = offCanvas.getContext('2d');
+
+    let newW = GRID_W, newH = GRID_H;
+    let offX = 0, offY = 0;
+
+    if (stretched) {
+        offCtx.drawImage(currentImage, 0, 0, GRID_W, GRID_H);
+    } else {
+        const aspect = currentImage.height / currentImage.width;
+        if (GRID_W * aspect <= GRID_H) {
+            newW = GRID_W;
+            newH = Math.max(1, Math.round(GRID_W * aspect));
+        } else {
+            newH = GRID_H;
+            newW = Math.max(1, Math.round(GRID_H / aspect));
+        }
+        offX = Math.floor((GRID_W - newW) / 2);
+        offY = Math.floor((GRID_H - newH) / 2);
+        offCtx.drawImage(currentImage, offX, offY, newW, newH);
+    }
+
+    const imgData = offCtx.getImageData(offX, offY, newW, newH);
+    const pixels = imgData.data;
+
+    const colorList = [];
+    for (let i = 0; i < pixels.length; i += 4) {
+        colorList.push([pixels[i], pixels[i+1], pixels[i+2]]);
+    }
+    const palette = quantize(colorList, colorCount);
+
+    const grid = Array.from({ length: newH }, () => new Array(newW));
+    for (let y = 0; y < newH; y++) {
+        for (let x = 0; x < newW; x++) {
+            const idx = (y * newW + x) * 4;
+            const r = pixels[idx], g = pixels[idx+1], b = pixels[idx+2];
+            grid[y][x] = getClosestPaletteIndex(r, g, b, palette);
+        }
+    }
+
+    // 2D Greedy Merging
+    const visited = Array.from({ length: newH }, () => new Array(newW).fill(false));
+    const rects = [];
+
+    for (let y = 0; y < newH; y++) {
+        for (let x = 0; x < newW; x++) {
+            if (visited[y][x]) continue;
+            const cIdx = grid[y][x];
+
+            let w = 1;
+            while (x + w < newW && !visited[y][x + w] && grid[y][x + w] === cIdx) w++;
+
+            let h = 1;
+            while (y + h < newH) {
+                let canExpand = true;
+                for (let dx = 0; dx < w; dx++) {
+                    if (visited[y + h][x + dx] || grid[y + h][x + dx] !== cIdx) {
+                        canExpand = false;
+                        break;
+                    }
+                }
+                if (!canExpand) break;
+                h++;
+            }
+
+            for (let dy = 0; dy < h; dy++) {
+                for (let dx = 0; dx < w; dx++) {
+                    visited[y + dy][x + dx] = true;
+                }
+            }
+            rects.push([x + offX, y + offY, w, h, cIdx]);
+        }
+    }
+
+    // Encoding
+    let encodedData = "";
+    for (const [rx, ry, rw, rh, rc] of rects) {
+        encodedData += encodeRect(rx, ry, rw, rh, rc, GRID_W, GRID_H, numChars);
+    }
+
+    // Render Preview
+    ctx.fillStyle = `rgb(${bgColor[0]},${bgColor[1]},${bgColor[2]})`;
+    ctx.fillRect(0, 0, 320, 222);
+    for (const [rx, ry, rw, rh, rc] of rects) {
+        const [pr, pg, pb] = palette[rc];
+        ctx.fillStyle = `rgb(${pr},${pg},${pb})`;
+        ctx.fillRect(rx * scaleX, ry * scaleY, rw * scaleX, rh * scaleY);
+    }
+
+    // Format Python Output
+    const bgInit = !stretched ? `fill_rect(0,0,320,222,(${bgColor.join(",")}))\n` : "";
+    const paletteStr = JSON.stringify(palette);
+    const renderX = scaleX === 1 ? "x" : `x*${scaleX.toFixed(3).replace(/\.?0+$/, '')}`;
+    const renderY = scaleY === 1 ? "y" : `y*${scaleY.toFixed(3).replace(/\.?0+$/, '')}`;
+    const renderW = scaleX === 1 ? "w" : `w*${scaleX.toFixed(3).replace(/\.?0+$/, '')}`;
+    const renderH = scaleY === 1 ? "h" : `h*${scaleY.toFixed(3).replace(/\.?0+$/, '')}`;
+
+    const script = `from kandinsky import fill_rect
+${bgInit}P=${paletteStr}
+D=b"${encodedData}"
+for i in range(0,len(D),${numChars}):
+ v=0
+ m=1
+ for j in range(${numChars}):
+  b=D[i+j]
+  v+=(b-35 if b<92 else b-36)*m
+  m*=88
+ x=v%${GRID_W}
+ v//=${GRID_W}
+ y=v%${GRID_H}
+ v//=${GRID_H}
+ w=(v%${GRID_W})+1
+ v//=${GRID_W}
+ h=(v%${GRID_H})+1
+ c=v//${GRID_H}
+ fill_rect(int(${renderX}),int(${renderY}),int(${renderW}),int(${renderH}),P[c])`;
+
+    outputScript.value = script;
+    const sizeKb = (new Blob([script]).size / 1024).toFixed(2);
+    statsText.innerText = `Grid: ${GRID_W}x${GRID_H} | Rectangles: ${rects.length} | Colors: ${palette.length} | File Size: ${sizeKb} KB`;
+}
+
+function encodeRect(x, y, w, h, c, gw, gh, numChars) {
+    let v = x + (y * gw) + ((w - 1) * gw * gh) + ((h - 1) * gw * gh * gw) + (c * gw * gh * gw * gh);
+    let chars = "";
+    for (let i = 0; i < numChars; i++) {
+        const rem = v % 88;
+        v = Math.floor(v / 88);
+        const code = rem < 57 ? 35 + rem : 36 + rem;
+        chars += String.fromCharCode(code);
+    }
+    return chars;
+}
+
+function quantize(pixels, maxColors) {
+    function getBox(pxs) {
+        let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+        for (const [r, g, b] of pxs) {
+            if (r < rMin) rMin = r; if (r > rMax) rMax = r;
+            if (g < gMin) gMin = g; if (g > gMax) gMax = g;
+            if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+        }
+        const rangeR = rMax - rMin, rangeG = gMax - gMin, rangeB = bMax - bMin;
+        return { pxs, maxRange: Math.max(rangeR, rangeG, rangeB), channel: rangeR >= rangeG && rangeR >= rangeB ? 0 : (rangeG >= rangeB ? 1 : 2) };
+    }
+
+    let boxes = [getBox(pixels)];
+    while (boxes.length < maxColors) {
+        boxes.sort((a, b) => b.maxRange - a.maxRange);
+        const box = boxes.shift();
+        if (!box || box.maxRange === 0) { if (box) boxes.push(box); break; }
+        box.pxs.sort((a, b) => a[box.channel] - b[box.channel]);
+        const mid = Math.floor(box.pxs.length / 2);
+        boxes.push(getBox(box.pxs.slice(0, mid)));
+        boxes.push(getBox(box.pxs.slice(mid)));
+    }
+
+    return boxes.map(b => {
+        const sum = b.pxs.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1], acc[2] + p[2]], [0, 0, 0]);
+        const len = b.pxs.length || 1;
+        return [Math.round(sum[0] / len), Math.round(sum[1] / len), Math.round(sum[2] / len)];
+    });
+}
+
+function getClosestPaletteIndex(r, g, b, palette) {
+    let minDist = Infinity, bestIdx = 0;
+    for (let i = 0; i < palette.length; i++) {
+        const [pr, pg, pb] = palette[i];
+        const dist = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
+        if (dist < minDist) { minDist = dist; bestIdx = i; }
+    }
+    return bestIdx;
+}
+
+document.getElementById('copyBtn').onclick = () => {
+    outputScript.select();
+    navigator.clipboard.writeText(outputScript.value);
+};
+
+document.getElementById('downloadBtn').onclick = () => {
+    const blob = new Blob([outputScript.value], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'numworks_image.txt';
+    a.click();
+};
+</script>
+</body>
+</html>
